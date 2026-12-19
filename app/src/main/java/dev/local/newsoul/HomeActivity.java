@@ -119,8 +119,9 @@ public final class HomeActivity extends Activity {
         retry = views.quiet("重新检查", HomeGlyph.REFRESH, this::check);
         views.add(content, retry, 10);
         // Preserve spacing within action/link groups, expand only their boundaries.
+        // Indices are bounds-checked: optional rows make the child count vary between builds.
         for (int index : new int[]{1, 2, 3, 5, 7, 8})
-            content.expandBefore(content.getChildAt(index));
+            if (index < content.getChildCount()) content.expandBefore(content.getChildAt(index));
         setContentView(scroll);
     }
     private void header(LinearLayout parent) {
@@ -137,9 +138,11 @@ public final class HomeActivity extends Activity {
         LinearLayout.LayoutParams brandSize=new LinearLayout.LayoutParams(-2,-2);brandSize.leftMargin=views.dp(8);
         header.addView(brand,brandSize);
         SettingsUi.MenuPanel panel=new SettingsUi.MenuPanel(this,dark);
-        // Keep the title row left-aligned now that no side caption shares it.
-        View spacer = new View(this);
-        header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        // The brand keeps its natural width; the help button sits at the trailing edge.
+        LinearLayout.LayoutParams brandGrow=new LinearLayout.LayoutParams(0,-2,1);
+        brandGrow.leftMargin=views.dp(8);
+        header.removeView(brand);
+        header.addView(brand,brandGrow);
         View help=SettingsUi.helpButton(panel,"NewSoul (Fork)","长按 Soul 底部导航图标可打开插件设置");
         if(help instanceof ImageButton) ((ImageButton)help).setImageDrawable(new HomeGlyph(HomeGlyph.HELP,views.secondary));
         header.addView(help);views.add(parent,header,0);

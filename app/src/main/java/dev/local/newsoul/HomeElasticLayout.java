@@ -19,7 +19,12 @@ final class HomeElasticLayout extends LinearLayout {
         setPadding(inset, SettingsUi.dp(context, 22), inset, SettingsUi.dp(context, 18));
     }
 
+    /**
+     * Absorb the boundary gap above a child. A missing child or one without layout params is
+     * ignored: callers address children by position, and optional rows mean the count can change.
+     */
     void expandBefore(View child) {
+        if (child == null || !(child.getLayoutParams() instanceof LayoutParams)) return;
         gaps.put(child, ((LayoutParams) child.getLayoutParams()).topMargin);
     }
 
