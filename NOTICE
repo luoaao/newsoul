@@ -1,0 +1,45 @@
+New Soul (Fork)
+===============
+
+本项目是 New Soul 的修改版（fork）。
+
+上游项目
+--------
+
+    名称：    New Soul
+    作者：    JuanZoran
+    源码：    https://github.com/JuanZoran/NewSoul-Releases
+    许可证：  GNU General Public License v3.0 only
+
+本修改版
+--------
+
+    维护：    luoaao
+    源码：    https://github.com/luoaao/newsoul
+    许可证：  GNU General Public License v3.0 only（与原项目一致）
+
+本修改版基于上游 v1.50.1 的源码修改而来，具体改动见 CHANGELOG.md。
+修改部分同样以 GPL-3.0-only 发布，完整许可证全文见 LICENSE。
+
+本修改版与原项目作者无关，不代表原作者的立场或认可。
+原项目的版权声明与许可证均完整保留。
+
+GPL-3.0 相关说明
+----------------
+
+本程序为自由软件，依据 GNU 通用公共许可证第 3 版（GPL-3.0-only）发布。
+你可以再分发和/或修改它，但须遵守 GPL-3.0 的条款：
+
+  - 保留原始版权声明与许可证
+  - 修改版同样以 GPL-3.0 发布
+  - 提供完整对应源码
+  - 说明你所做的修改
+
+本程序不提供任何担保，包括适销性或特定用途适用性的默示担保。
+详见 LICENSE 全文。
+
+第三方组件
+----------
+
+本项目包含的第三方组件及其许可证见：
+app/src/main/resources/newsoul/third-party/NOTICE.txt
