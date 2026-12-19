@@ -77,7 +77,10 @@ with tempfile.TemporaryDirectory(prefix='newsoul-photo-dock-') as directory:
     out=Path(directory)
     dock=out/'DockLifecycleTest.java';dock.write_text(head+methods+body)
     ui_file=out/'PrivacyUiGuardTest.java';ui_file.write_text(ui)
-    subprocess.run(['javac','-encoding','UTF-8','-d',directory,str(dock),str(ui_file),
+    stub=out/'stub/ChatListScroll.java'
+    stub.parent.mkdir(parents=True,exist_ok=True)
+    stub.write_text(Path('tests/photo-dock-stubs/ChatListScroll.java').read_text())
+    subprocess.run(['javac','-encoding','UTF-8','-d',directory,str(dock),str(ui_file),str(stub),
         'app/src/main/java/dev/local/newsoul/PhotoResourceLease.java','tests/PhotoResourceLeaseTest.java'],check=True)
     for name in ['DockLifecycleTest','PrivacyUiGuardTest','dev.local.newsoul.PhotoResourceLeaseTest']:
         subprocess.run(['java','-cp',directory,name],check=True)

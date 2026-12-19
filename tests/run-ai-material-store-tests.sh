@@ -13,6 +13,7 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$JSON_JAR" -d "$OUT" \
   app/src/main/java/dev/local/newsoul/AiMaterialStore.java \
   app/src/main/java/dev/local/newsoul/AiMaterialRules.java \
   app/src/main/java/dev/local/newsoul/AiWritingRules.java \
+  app/src/main/java/dev/local/newsoul/AiStyleRules.java \
   app/src/main/java/dev/local/newsoul/AiReplyPrompt.java \
   tests/AiMaterialStoreTest.java
 java -cp "$OUT:$JSON_JAR:$ANDROID_JAR" dev.local.newsoul.AiMaterialStoreTest
