@@ -9,6 +9,7 @@ mkdir -p "$TEST_OUT"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$JSON_JAR" -d "$TEST_OUT" \
     app/src/main/java/dev/local/newsoul/AiModelConfig.java \
     app/src/main/java/dev/local/newsoul/AiReplyClient.java \
+    app/src/main/java/dev/local/newsoul/AiStreamPreview.java \
     app/src/main/java/dev/local/newsoul/AiApiKeyProbe.java tests/AiApiKeyProbeTest.java \
     tests/AiCustomTransportTest.java \
     app/src/main/java/dev/local/newsoul/AiReplyRules.java \

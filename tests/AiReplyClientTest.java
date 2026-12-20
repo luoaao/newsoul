@@ -128,7 +128,75 @@ public final class AiReplyClientTest {
         rejects(() -> AiReplyClient.parseResponseDetailed(AiModelConfig.MIMO,envelope("{\"a\":"+"[".repeat(130)+"0"+"]".repeat(130)+"}parameter","stop")),"暂时无法使用");
         String duplicateOuter=envelope("{}parameter","stop").replace("\"choices\":", "\"choices\":[],\"choices\":");
         rejects(() -> AiReplyClient.parseResponseDetailed(AiModelConfig.MIMO,duplicateOuter), "暂时无法使用");
+        streamChecks();
+    }
 
+    /**
+     * SSE frames join into the same content the non-streaming path receives. A plain JSON body
+     * (provider ignores stream=true) passes through unchanged, so the feature cannot regress
+     * providers that do not support streaming.
+     */
+    private static void streamChecks() throws Exception {
+        String payload = "{\"candidates\":[{\"text\":\"好\"}]}";
+        StringBuilder sse = new StringBuilder();
+        for (int i = 0; i < payload.length(); i += 4) {
+            JSONObject frame = new JSONObject()
+                    .put("id", "chatcmpl-1")
+                    .put("model", "deepseek-flash")
+                    .put("choices", new JSONArray().put(new JSONObject()
+                            .put("index", 0)
+                            .put("delta", new JSONObject().put("content", payload.substring(i, Math.min(payload.length(), i + 4))))
+                            .put("finish_reason", JSONObject.NULL)));
+            sse.append("data: ").append(frame).append("\n\n");
+        }
+        JSONObject last = new JSONObject().put("choices", new JSONArray().put(new JSONObject()
+                .put("index", 0).put("delta", new JSONObject())
+                .put("finish_reason", "stop")));
+        sse.append("data: ").append(last).append("\n\n").append("data: [DONE]\n\n");
+        StringBuilder seen = new StringBuilder();
+        String assembled = AiReplyClient.readStreamingResponse(
+                new ByteArrayInputStream(sse.toString().getBytes(StandardCharsets.UTF_8)),
+                new AiReplyClient.Cancellation(),
+                (partial, chars) -> seen.append(chars).append('|'));
+        JSONObject out = new JSONObject(assembled);
+        check(out.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+                .getString("content").equals(payload), "stream deltas reassemble exactly");
+        check("stop".equals(out.getJSONArray("choices").getJSONObject(0).getString("finish_reason")),
+                "finish_reason captured from the last frame");
+        check(seen.length() > 0, "progress callback observed");
+
+        // A non-streaming body still parses: the leading brace selects the plain path.
+        String plainBody = envelope(payload, "stop");
+        String straight = AiReplyClient.readStreamingResponse(
+                new ByteArrayInputStream(plainBody.getBytes(StandardCharsets.UTF_8)),
+                new AiReplyClient.Cancellation(), (partial, chars) -> {});
+        check(straight.equals(plainBody), "plain JSON body passes through untouched");
+
+        // No frame at all: an error, not silent success.
+        rejects(() -> AiReplyClient.readStreamingResponse(
+                new ByteArrayInputStream("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8)),
+                new AiReplyClient.Cancellation(), (p, c) -> {}), "暂时无法使用");
+
+        // Display-only preview: partial candidate text is recoverable mid-string.
+        for (String partial : new String[]{
+                "{\"check\":{\"summary\":\"x\"},\"action\":{\"type\":\"CONNECT\"},\"candidates\":[",
+                "{\"candidates\":[{\"id\":\"a\",\"text\":\"你",
+                "{\"candidates\":[{\"id\":\"a\",\"text\":\"你好\"},{\"id\":\"b\"",
+                "{\"candidates\":[{\"id\":\"a\",\"text\":\"你好\"},{\"id\":\"b\",\"text\":\"在吗\"}]}"}) {
+            java.util.List<String> texts = dev.local.newsoul.AiStreamPreview.candidates(partial);
+            if (partial.contains("你") || partial.contains("在吗")) check(!texts.isEmpty(), "partial text recoverable");
+        }
+        java.util.List<String> both = dev.local.newsoul.AiStreamPreview.candidates(
+                "{\"candidates\":[{\"id\":\"a\",\"text\":\"你好\"},{\"id\":\"b\",\"text\":\"在吗\"}]}");
+        check(both.size() == 2 && both.get(0).equals("你好") && both.get(1).equals("在吗"),
+                "two candidates arrive in order");
+        check(dev.local.newsoul.AiStreamPreview.candidates("{\"check\":{}}").isEmpty(),
+                "no candidate yet is an empty preview");
+        check(dev.local.newsoul.AiStreamPreview.candidates("").isEmpty(), "empty input safe");
+        check(dev.local.newsoul.AiStreamPreview.candidates(null).isEmpty(), "null input safe");
+        check(dev.local.newsoul.AiStreamPreview.candidates(
+                "{\"candidates\":[{\"text\":\"a\\nb\\u4f60\\\"c\"}]}").get(0).equals("a\nb你\"c"),
+                "escapes decode in the preview");
     }
 
     private static String envelope(String content, String finish) throws Exception {

@@ -36,6 +36,19 @@ final class AiReplyRequest {
             AiWritingRules.Length length, AiWritingRules.Custom custom,
             List<AiChatContext.Media> chosen, AiModelConfig model, String apiKey,
             AiReplyClient.Cancellation cancel) throws Exception {
+        return run(snapshot, profile, instruction, draft, mode, style, length, custom,
+                chosen, model, apiKey, cancel, null);
+    }
+
+    /**
+     * @param progress optional display-only sink for streamed deltas; the returned result is
+     *                 still the fully validated one, never the preview.
+     */
+    static Output run(AiChatContext.Snapshot snapshot, String profile, String instruction,
+            String draft, AiWritingRules.Mode mode, AiWritingRules.Style style,
+            AiWritingRules.Length length, AiWritingRules.Custom custom,
+            List<AiChatContext.Media> chosen, AiModelConfig model, String apiKey,
+            AiReplyClient.Cancellation cancel, AiReplyClient.Progress progress) throws Exception {
         cancel.check();
         JSONObject data=new JSONObject(snapshot.context.toString());
         data.put("snapshot_id",snapshot.snapshotId);
@@ -69,7 +82,9 @@ final class AiReplyRequest {
         data=AiRequestContext.prepare(system,data);
         JSONObject payload=AiReplyClient.createImageRequest(model,system,data.toString(),images);
         cancel.check();
-        AiReplyClient.ParsedResponse response=AiReplyClient.executeDetailed(model,apiKey,payload,cancel);
+        AiReplyClient.ParsedResponse response=progress == null
+                ? AiReplyClient.executeDetailed(model,apiKey,payload,cancel)
+                : AiReplyClient.executeDetailed(model,apiKey,payload,cancel,progress);
         android.util.Log.i("SoulHook102","AI request metrics: "+response.diagnostics());
         if(response.recoveredParameterSuffix)
             android.util.Log.i("SoulHook102","AI format recovery: mimo_parameter_suffix");

@@ -533,6 +533,10 @@ final class AiReplyUi {
         final Set<String> selected=new LinkedHashSet<>();
         final List<View> controls=new ArrayList<>();
         final List<AlertDialog> children=new ArrayList<>();
+        /** Live preview of streamed candidate text while a request is still running. */
+        TextView streaming;
+        int streamToken;
+        boolean streamSeen;
         String capturedDraft;
         String imageDelivery="";
         final AiMaterialRules.Selection materials=new AiMaterialRules.Selection();
@@ -576,7 +580,7 @@ final class AiReplyUi {
             imageButton=chip(panel,"图片 · 0",this::showImages);
             detailsButton=chip(panel,"回复思路",this::showDetails);
             intentButton=chip(panel,"补充想法",this::showIntent);
-            TextView refresh=chip(panel,"更新资料",()->{if(!busy)load();});
+            TextView refresh=chip(panel,"重读聊天",()->{if(!busy)load();});
             footer.addView(imageButton,footerCell(panel.context));
             footer.addView(intentButton,footerCell(panel.context));
             footer.addView(refresh,footerCell(panel.context));
@@ -722,7 +726,7 @@ final class AiReplyUi {
             SettingsUi.addInfoActionPair(settings,body,chip(settings,"补充想法",()->{settings.dialog.dismiss();showIntent();}),
                     chip(settings,"图片 · "+selected.size(),()->{settings.dialog.dismiss();showImages();}));
             SettingsUi.addInfoActionPair(settings,body,chip(settings,"本轮资料",()->{settings.dialog.dismiss();showSources();}),
-                    chip(settings,"更新资料",()->{settings.dialog.dismiss();load();}));
+                    chip(settings,"重读聊天",()->{settings.dialog.dismiss();load();}));
             LinearLayout materialActions=SettingsUi.section(settings,"素材");
             SettingsUi.addInfoActionPair(settings,materialActions,
                     chip(settings,"真实素材 · "+materials.size(),()->{settings.dialog.dismiss();showMaterials(AiMaterialRules.Kind.REAL);}),
@@ -839,7 +843,7 @@ final class AiReplyUi {
             materials.clear();lastProvidedProfile=null;lastProvidedContext=null;lastProvidedMaterials=java.util.Collections.emptyList();
             closeChildren();
             int token=++revision;snapshot=null;selected.clear();lastResult=null;imageDelivery="";sendBlocked=false;undoDraft=null;appliedDraft=null;updateDraftActions();
-            // Every reload, including a manual 更新资料, must produce a fresh result. Without
+            // Every reload, including a manual 重读聊天, must produce a fresh result. Without
             // this the second load stopped at the empty state and looked like nothing happened.
             autoRefreshed=false;
             intentButton.setText(intent.length()==0?"补充想法":"已补充想法");
@@ -895,8 +899,8 @@ final class AiReplyUi {
                 public void onError(String message) {
                     if(alive(token)) {
                         status.setText("读取失败 · 尚未请求 " + AiReplyConfig.selectedModel(activity).serviceName());
-                        emptyState("暂时无法读取聊天", message + "\n请点击“更新资料”重试，读取成功后即可生成");
-                        resultBody.addView(button(panel, "更新资料", Session.this::load));
+                        emptyState("暂时无法读取聊天", message + "\n请点击“重读聊天”重试，读取成功后即可生成");
+                        resultBody.addView(button(panel, "重读聊天", Session.this::load));
                     }
                 }
             });
@@ -1008,7 +1012,9 @@ final class AiReplyUi {
             closeChildren();lastResult=null;
             intentButton.setText(intent.length()==0?"补充想法":"已补充想法");
             setBusy(true);board.result(null);emptyState(requestMode==AiWritingRules.Mode.REWRITE?"正在改写…":"正在想回复…","");status.setText("核对当前聊天…");
+            startStreamPreview(requestMode);
             request=new AiReplyClient.Cancellation();final AiReplyClient.Cancellation cancel=request;
+            final int stream = streamToken;
             WORK.execute(()->{
                 try {
                     if(!AiChatContext.isCurrent(activity,captured))throw new IllegalStateException("会话已更新，请重新读取再生成");
@@ -1016,15 +1022,17 @@ final class AiReplyUi {
                     String apiKey=AiReplyConfig.readKey(activity,model);
                     MAIN.post(()->{if(alive(token))status.setText(model.serviceName()+" 正在生成，关闭面板可取消…");});
                     AiReplyRequest.Output output=AiReplyRequest.run(captured,profile,instruction,draft,
-                            requestMode,requestStyle,requestLength,requestCustom,chosenImages,model,apiKey,cancel);
+                            requestMode,requestStyle,requestLength,requestCustom,chosenImages,model,apiKey,cancel,
+                            (partial, chars) -> showStreamPreview(stream, partial, chars));
                     AiReplyRules.Result result=output.result;
                     boolean fresh=AiChatContext.isCurrent(activity,captured);
                     MAIN.post(()->{
                         if(!alive(token))return;
                         setBusy(false);
+                        stopStreamPreview();
                         if(!fresh||!sameVisible(captured)){
                             status.setText("生成期间聊天有新变化");
-                            emptyState("先更新资料，再接着聊", "刚才的结果已过期，点下方“更新资料”重试");return;
+                            emptyState("先重读聊天，再接着聊", "刚才的结果已过期，点下方“重读聊天”重试");return;
                         }
                         imageDelivery=output.delivery;lastProvidedContext=output.context;lastProvidedProfile=profile;lastProvidedMaterials=materialSnapshot;
                         if(requestMode==AiWritingRules.Mode.REWRITE) {
@@ -1043,11 +1051,57 @@ final class AiReplyUi {
                     });
                 } catch(Exception error) {
                     MAIN.post(()->{if(alive(token)){
-                        setBusy(false);status.setText(requestMode==AiWritingRules.Mode.REWRITE?friendly(error):"本轮没有生成回复");
+                        setBusy(false);stopStreamPreview();
+                        status.setText(requestMode==AiWritingRules.Mode.REWRITE?friendly(error):"本轮没有生成回复");
                         emptyState("暂时没生成",friendly(error));
                     }});
                 }
             });
+        }
+        /** A live text area under the status line while the model is still writing. */
+        private void startStreamPreview(AiWritingRules.Mode requestMode) {
+            stopStreamPreview();
+            streamToken++;
+            streamSeen=false;
+            streaming=new TextView(panel.context);
+            streaming.setTextSize(13);
+            streaming.setTextColor(panel.foreground);
+            streaming.setLineSpacing(dp(activity,3),1f);
+            streaming.setPadding(dp(activity,10),dp(activity,8),dp(activity,10),dp(activity,8));
+            streaming.setVisibility(View.GONE);
+            resultBody.addView(streaming,new LinearLayout.LayoutParams(-1,-2));
+        }
+        /**
+         * Runs on the network thread: hop to the main thread and paint the newest text. While
+         * the model is still in check/action nothing matches a candidate yet, so the first chunk
+         * only reveals a "分析对话" line — better than a frozen spinner for a 20s wait.
+         */
+        private void showStreamPreview(int token,String partial,int chars) {
+            if (closed || token != streamToken) return;
+            MAIN.post(() -> {
+                if (closed || token != streamToken || streaming == null) return;
+                java.util.List<String> texts = AiStreamPreview.candidates(partial);
+                if (texts.isEmpty()) {
+                    if (!streamSeen && chars > 0) {
+                        streamSeen = true;
+                        streaming.setVisibility(View.VISIBLE);
+                        streaming.setTextColor(panel.secondary);
+                        streaming.setText("正在分析对话…");
+                    }
+                    return;
+                }
+                streaming.setVisibility(View.VISIBLE);
+                streaming.setTextColor(panel.foreground);
+                streaming.setText(String.join("\n\n", texts));
+            });
+        }
+        private void stopStreamPreview() {
+            streamToken++;
+            if (streaming != null && streaming.getParent() instanceof android.view.ViewGroup) {
+                try { ((android.view.ViewGroup) streaming.getParent()).removeView(streaming); }
+                catch (Throwable ignored) { }
+            }
+            streaming = null;
         }
         void renderResult(AiReplyRules.Result result,AiChatContext.Snapshot captured) {
             lastResult=result;board.result(result);resultBody.removeAllViews();
@@ -1148,10 +1202,10 @@ final class AiReplyUi {
             android.util.Log.w("SoulHook102","AI send stopped: "+reason+"; confirmed="+confirmed+"; total="+total);
             sending=false;sendBlocked=true;setBusy(false);generate.setEnabled(false);generate.setAlpha(.5f);
             status.setText("发送已停止 · 已确认 "+confirmed+" / "+total+" 条");
-            emptyState("请先核对聊天记录","当前一条可能已提交，其余未继续发送\n请用 Soul 原消息重试；更新资料后再生成，避免重复发送");
+            emptyState("请先核对聊天记录","当前一条可能已提交，其余未继续发送\n请用 Soul 原消息重试；重读聊天后再生成，避免重复发送");
             // The panel used to stay locked until it was closed and reopened. Offer the one
             // recovery that is safe: re-read the chat, then generate again.
-            resultBody.addView(button(panel,"更新资料，重新生成",()->{if(!busy)load();}));
+            resultBody.addView(button(panel,"重读聊天，重新生成",()->{if(!busy)load();}));
         }
         boolean sameVisible(AiChatContext.Snapshot captured) {
             try {return AiChatContext.sameVisibleConversation(activity,captured);}catch(Exception ignored){return false;}

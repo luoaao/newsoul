@@ -111,14 +111,29 @@ final class AiReplyClient {
         return executeDetailed(model,apiKey,request,cancellation).value;
     }
 
+    /** Progress sink for a streaming request: partial JSON so far, and how many chars arrived. */
+    interface Progress { void onPartial(String partialJson, int charCount); }
+
     static ParsedResponse executeDetailed(AiModelConfig model,String apiKey, JSONObject request,
                                           Cancellation cancellation) throws Exception {
+        return executeDetailed(model, apiKey, request, cancellation, null);
+    }
+
+    /**
+     * Runs one request. With a non-null {@code progress} the body is requested as SSE and each
+     * delta is forwarded to the sink so the panel can show text while the model is still
+     * writing. A provider that ignores {@code stream} and returns a plain JSON envelope is
+     * accepted too: the final assembly is identical either way.
+     */
+    static ParsedResponse executeDetailed(AiModelConfig model,String apiKey, JSONObject request,
+                                          Cancellation cancellation, Progress progress) throws Exception {
         if(model==null)throw new ClientException("请先选择 AI 模型");
         Cancellation token = cancellation == null ? new Cancellation() : cancellation;
         token.check();
         if (!model.configured()) throw new ClientException("请先填写自定义接口地址与模型名");
         requireApiKey(model,apiKey);
         if (request == null) throw new ClientException("聊天资料未准备好，请更新资料后重试");
+        if (progress != null) request = new JSONObject(request.toString()).put("stream", true);
         HttpURLConnection connection = null;
         long started=System.nanoTime();
         try {
@@ -130,13 +145,14 @@ final class AiReplyClient {
             connection = (HttpURLConnection) new URL(model.endpoint).openConnection();
             token.attach(connection);
             connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(60_000);
+            // Streaming models may pause mid-answer; the read timeout only bounds one gap.
+            connection.setReadTimeout(progress == null ? 60_000 : 90_000);
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Accept", progress == null ? "application/json" : "text/event-stream");
             // This credential is never placed in the request body, errors, or logs.
             if (apiKey != null && !apiKey.trim().isEmpty())
                 connection.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
@@ -155,7 +171,9 @@ final class AiReplyClient {
             }
             String response;
             try (InputStream input = connection.getInputStream()) {
-                response = readResponse(input, token);
+                response = progress == null
+                        ? readResponse(input, token)
+                        : readStreamingResponse(input, token, progress);
             }
             token.check();
             ParsedResponse result = parseResponseDetailed(model,response);
@@ -353,6 +371,90 @@ final class AiReplyClient {
         }
         cancellation.check();
         return new String(output.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads an SSE response and reassembles the ordinary chat-completions envelope from the
+     * streamed deltas so the existing parser and validator stay the single source of truth.
+     * A provider that ignores {@code stream} returns a plain envelope: that body is detected by
+     * its opening brace and passed straight through, so streaming is never required.
+     */
+    static String readStreamingResponse(InputStream input, Cancellation cancellation, Progress progress)
+            throws IOException, JSONException {
+        // A byte-level reader: SSE frames are line based and UTF-8 splits can land mid-char.
+        java.io.ByteArrayOutputStream line = new ByteArrayOutputStream(4096);
+        java.io.ByteArrayOutputStream raw = new ByteArrayOutputStream(8192);
+        StringBuilder content = new StringBuilder();
+        String finishReason = null;
+        String id = null, model = null;
+        JSONObject usage = null;
+        boolean first = true, plain = false, sawFrame = false;
+        int totalBytes = 0;
+        int read;
+        byte[] chunk = new byte[4096];
+        while ((read = input.read(chunk)) != -1) {
+            cancellation.check();
+            totalBytes += read;
+            if (totalBytes > MAX_RESPONSE_BYTES) throw new ClientException("AI 回复过长，请重新生成");
+            for (int i = 0; i < read; i++) {
+                byte b = chunk[i];
+                if (first) {
+                    first = false;
+                    if (b == '{' || b == '[') plain = true;
+                }
+                if (plain) raw.write(b);
+                if (b == '\n') {
+                    String text = new String(line.toByteArray(), StandardCharsets.UTF_8).trim();
+                    line.reset();
+                    if (text.isEmpty() || text.startsWith(":")) continue;
+                    if (!text.startsWith("data:")) continue;
+                    String payload = text.substring(5).trim();
+                    if (payload.equals("[DONE]")) continue;
+                    sawFrame = true;
+                    try {
+                        JSONObject frame = new JSONObject(payload);
+                        if (frame.has("id")) id = frame.optString("id", id);
+                        if (frame.has("model")) model = frame.optString("model", model);
+                        if (frame.has("usage")) usage = frame.optJSONObject("usage");
+                        JSONArray choices = frame.optJSONArray("choices");
+                        if (choices != null && choices.length() > 0) {
+                            JSONObject choice = choices.optJSONObject(0);
+                            if (choice != null) {
+                                Object fr = choice.opt("finish_reason");
+                                if (fr instanceof String) finishReason = (String) fr;
+                                JSONObject delta = choice.optJSONObject("delta");
+                                if (delta != null) {
+                                    Object piece = delta.opt("content");
+                                    if (piece instanceof String) content.append((String) piece);
+                                }
+                            }
+                        }
+                    } catch (JSONException malformed) {
+                        // A partial or vendor-specific frame: ignore rather than abort the stream.
+                    }
+                    if (progress != null)
+                        progress.onPartial(content.toString(), content.length());
+                } else if (b != '\r') {
+                    line.write(b);
+                }
+            }
+        }
+        cancellation.check();
+        if (plain) {
+            String full = new String(raw.toByteArray(), StandardCharsets.UTF_8);
+            if (progress != null) progress.onPartial(full, full.length());
+            return full;
+        }
+        if (!sawFrame) throw new ClientException("AI 回复暂时无法使用，请重新生成");
+        JSONObject envelope = new JSONObject();
+        if (id != null) envelope.put("id", id);
+        if (model != null) envelope.put("model", model);
+        JSONObject message = new JSONObject().put("role", "assistant").put("content", content.toString());
+        JSONObject choice = new JSONObject().put("index", 0).put("message", message);
+        choice.put("finish_reason", finishReason == null ? "stop" : finishReason);
+        envelope.put("choices", new JSONArray().put(choice));
+        if (usage != null) envelope.put("usage", usage);
+        return envelope.toString();
     }
 
     static ClientException httpError(int status) {
