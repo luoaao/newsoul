@@ -150,6 +150,9 @@ final class AiReplyEntry {
         SharedPreferences preferences;
         ViewTreeObserver observer;
         boolean connected, active, eligible;
+        /** We made the entry visible against the host's own GONE; restore() must undo it. */
+        boolean forcedVisible;
+        int originalVisibility;
 
         EntryState(View container, ImageView image, View animation) {
             this.container = new WeakReference<>(container);
@@ -238,8 +241,25 @@ final class AiReplyEntry {
                 // Preserve Soul's animation lifecycle/visibility, suppress only its drawing.
                 View lottie = animation.get();
                 if (lottie != null && lottie.getAlpha() != 0f) lottie.setAlpha(0f);
+                // Soul swaps this entry for the send button once the composer has text, which made
+                // the panel unreachable mid-typing. Keep the entry visible whenever the composer
+                // itself is on screen; voice and other modes leave it hidden.
+                if (view.getVisibility() != View.VISIBLE && composerVisible(activity)) {
+                    if (!forcedVisible) originalVisibility = view.getVisibility();
+                    view.setVisibility(View.VISIBLE);
+                    forcedVisible = true;
+                }
                 return true;
             } catch (Throwable ignored) { restore(); return false; }
+        }
+
+        /** True when the text composer itself is on screen (voice/audio modes count as hidden). */
+        private static boolean composerVisible(Activity activity) {
+            if (activity == null) return false;
+            try {
+                View input = find(activity, "et_sendmessage");
+                return input != null && input.isShown();
+            } catch (Throwable ignored) { return false; }
         }
 
         void restore() {
@@ -256,6 +276,9 @@ final class AiReplyEntry {
             if (view != null && DESCRIPTION.contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription()))
                 view.setContentDescription(originalDescription);
             if (lottie != null && lottie.getAlpha() == 0f) lottie.setAlpha(originalAnimationAlpha);
+            // Hand visibility back to the host: we only forced it while the entry was active.
+            if (view != null && forcedVisible) view.setVisibility(originalVisibility);
+            forcedVisible = false;
             active = false;
         }
     }

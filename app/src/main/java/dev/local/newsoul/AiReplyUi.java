@@ -556,6 +556,10 @@ final class AiReplyUi {
             rewriteChoice=AiReplyConfig.selectedChoice(activity,AiWritingRules.Mode.REWRITE,styleLibrary);
             length=AiReplyConfig.length(activity);
             capturedDraft=composer(activity).getText().toString();
+            // One tap decides the mode from what is already typed: an empty composer means
+            // "reply for me", text in the composer means "rewrite my draft". No extra switch
+            // to set first; the tabs still let the user override afterwards.
+            mode=capturedDraft.trim().isEmpty()?AiWritingRules.Mode.REPLY:AiWritingRules.Mode.REWRITE;
             panel.help="点“换一组”时向当前模型提供聊天资料、我的资料及所选图片和素材\n"
                     +"短候选点按发送，截断候选先看全文，长按可编辑，多段逐条发送\n"
                     +"长按 AI 按钮可只开设置、不读取聊天\n点击回复思路查看互动分析";
@@ -835,6 +839,9 @@ final class AiReplyUi {
             materials.clear();lastProvidedProfile=null;lastProvidedContext=null;lastProvidedMaterials=java.util.Collections.emptyList();
             closeChildren();
             int token=++revision;snapshot=null;selected.clear();lastResult=null;imageDelivery="";sendBlocked=false;undoDraft=null;appliedDraft=null;updateDraftActions();
+            // Every reload, including a manual 更新资料, must produce a fresh result. Without
+            // this the second load stopped at the empty state and looked like nothing happened.
+            autoRefreshed=false;
             intentButton.setText(intent.length()==0?"补充想法":"已补充想法");
             imageButton.setText("图片 · 0");generate.setEnabled(false);generate.setAlpha(.5f);generate.setText("换一组");
             emptyState("正在读取聊天", "读取完成后可以生成回复，也可以先补充你的想法");
@@ -1071,10 +1078,14 @@ final class AiReplyUi {
         /**
          * First send in this install asks for one confirmation: a candidate tile is one tap from
          * an irreversible message to a real person. Once acknowledged the shortcut stays silent.
+         *
+         * Returns true when the caller may send immediately. Returning false means a confirmation
+         * is on screen and the caller must stop: {@code proceed} runs the send once the user
+         * accepts. {@code proceed} must never re-enter this gate, or the two bounce forever.
          */
         private boolean confirmSend(String reply, Runnable proceed) {
             android.content.SharedPreferences prefs=PluginPreferences.get(activity);
-            if(prefs.getBoolean(AiReplyConfig.SEND_CONFIRMED,false)){proceed.run();return true;}
+            if(prefs.getBoolean(AiReplyConfig.SEND_CONFIRMED,false))return true;
             SettingsUi.MenuPanel confirm=new SettingsUi.MenuPanel(activity,panel.dark);
             confirm.help="点一下候选就直接发给对方，发出后不能撤回；长按候选可以编辑或改成多条";
             infoCard(confirm,"确认发送",reply);
@@ -1098,7 +1109,13 @@ final class AiReplyUi {
             // One-tap candidate sends ask once; the editor and the explicit 发送 button do not,
             // because those already required the user to confirm the exact text.
             if(!fromComposer&&inferBoundaries
-                    &&!confirmSend(reply,()->sendReply(reply,captured,fromComposer,inferBoundaries)))return;
+                    &&!confirmSend(reply,()->sendReplyNow(reply,captured,fromComposer,inferBoundaries)))return;
+            sendReplyNow(reply,captured,fromComposer,inferBoundaries);
+        }
+        /** The actual send, reached only after this install's one-time confirmation gate. */
+        private void sendReplyNow(String reply,AiChatContext.Snapshot captured,
+                                  boolean fromComposer,boolean inferBoundaries) {
+            if(closed||busy||sendBlocked)return;
             final List<String> parts;
             final AiReplySender sender;
             try {
