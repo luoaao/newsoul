@@ -32,6 +32,8 @@ final class AiReplyConfig {
     private static final String LEGACY_REWRITE_STYLE_CUSTOM = "ai_reply_rewrite_style_custom_v1";
     private static final String STYLE_LIBRARY_IMPORTED = "ai_reply_style_library_imported_v1";
     static final String REPLY_LENGTH = "ai_reply_length_v1";
+    /** Set once after the user accepts the "tap a candidate sends at once" notice. */
+    static final String SEND_CONFIRMED = "ai_reply_send_confirmed_v1";
     private static final String CUSTOM_CREDENTIAL = "ai_reply_custom_credential_v1";
     private static final String CUSTOM_ALIAS = "dev.local.soulhookdemo.custom.v1";
 

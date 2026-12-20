@@ -557,33 +557,39 @@ final class AiReplyUi {
             length=AiReplyConfig.length(activity);
             capturedDraft=composer(activity).getText().toString();
             panel.help="点“换一组”时向当前模型提供聊天资料、我的资料及所选图片和素材\n"
-                    +"短候选点按发送，截断候选先看全文，长按可编辑，多段逐条发送\n点击回复思路查看互动分析";
+                    +"短候选点按发送，截断候选先看全文，长按可编辑，多段逐条发送\n"
+                    +"长按 AI 按钮可只开设置、不读取聊天\n点击回复思路查看互动分析";
             status=label(panel,"正在读取聊天…",12);
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             status.setPadding(dp(activity,12),0,dp(activity,12),dp(activity,6));
             status.setMaxLines(2);
             resultBody=new LinearLayout(panel.context);resultBody.setOrientation(LinearLayout.VERTICAL);
-            emptyState("准备一组适合当前话题的回复", "点击右上角换一组；补充想法在设置中");
+            emptyState("准备一组适合当前话题的回复", "点右上角换一组；补充想法在下方按钮");
             // Unattached editor retains the intention; its dialog is opened only when requested.
             intent=new EditText(panel.context);
             footer=new LinearLayout(panel.context);footer.setGravity(Gravity.CENTER_VERTICAL);
-            footer.setPadding(dp(activity,6),0,dp(activity,6),0);
+            footer.setPadding(dp(activity,12),0,dp(activity,12),0);
             imageButton=chip(panel,"图片 · 0",this::showImages);
             detailsButton=chip(panel,"回复思路",this::showDetails);
             intentButton=chip(panel,"补充想法",this::showIntent);
             TextView refresh=chip(panel,"更新资料",()->{if(!busy)load();});
-            footer.addView(imageButton);footer.addView(detailsButton);footer.addView(refresh);
+            footer.addView(imageButton,footerCell(panel.context));
+            footer.addView(intentButton,footerCell(panel.context));
+            footer.addView(refresh,footerCell(panel.context));
             controls.add(imageButton);controls.add(detailsButton);controls.add(refresh);controls.add(intentButton);
-            generate=primary(panel,"生成回复",this::generate);generate.setTextSize(12);generate.setEnabled(false);generate.setAlpha(.5f);
+            generate=primary(panel,"换一组",this::generate);generate.setTextSize(12);generate.setEnabled(false);generate.setAlpha(.5f);
             board=new AiReplyBoard(panel,resultBody,status,generate,new AiReplyBoard.Actions() {
                 public void mode(AiWritingRules.Mode value){changeMode(value);}
                 public void style(AiWritingRules.Choice value){changeStyle(value);}
+                public void pickStyle(){showStylePicker();}
                 public void settings(){showBoardSettings();}
                 public void details(){showDetails();}
                 public void restore(){restoreDraft();}
                 public void clear(){EditText input=composer(activity);if(!busy&&input!=null)input.setText("");}
                 public void send(){EditText input=composer(activity);if(snapshot!=null&&input!=null)sendReply(input.getText().toString(),snapshot,true);}
             });
+            // The four high-frequency controls live on the panel itself, not behind settings.
+            board.addView(footer,new LinearLayout.LayoutParams(-1,-2));
             content=board;
             board.mode(mode,currentChoice(),choicesForMode());
             hostComposer=composer(activity);
@@ -653,6 +659,45 @@ final class AiReplyUi {
             emptyState("点击右上角换一组", "");
             status.setText("已选"+value.label()+"，点击换一组"+(mode==AiWritingRules.Mode.REWRITE?"改写":"生成"));
             updateDraftActions();
+        }
+        /**
+         * Style selection moved out of the 210dp grid: 27 entries did not fit and picking one
+         * used to discard the visible candidates. It is its own sheet, closed on choice.
+         */
+        void showStylePicker() {
+            if(closed||busy)return;
+            SettingsUi.MenuPanel picker=new SettingsUi.MenuPanel(activity,panel.dark);
+            picker.help="风格只改措辞，不改事实和判断；"+(mode==AiWritingRules.Mode.REWRITE?"选完点“换一组”改写输入框原话":"选完点“换一组”生成");
+            LinearLayout body=SettingsUi.section(picker,"风格");
+            java.util.List<AiWritingRules.Choice> list=choicesForMode();
+            String chosenId=currentChoice()==null?null:currentChoice().id();
+            LinearLayout row=null;int used=0;final int perRow=4;
+            for(final AiWritingRules.Choice value:list) {
+                if(row==null||used==perRow) {
+                    row=new LinearLayout(picker.context);
+                    LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(-1,-2);
+                    rlp.topMargin=dp(activity,5);
+                    body.addView(row,rlp);used=0;
+                }
+                TextView cell=pickerCell(picker,value,value.id().equals(chosenId));
+                cell.setOnClickListener(v->{picker.dialog.dismiss();changeStyle(value);});
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(activity,52),1);
+                lp.leftMargin=dp(activity,4);lp.rightMargin=dp(activity,4);
+                row.addView(cell,lp);used++;
+            }
+            if(list.isEmpty())body.addView(label(picker,"没有可用风格",14));
+            picker.show("选择风格","关闭");
+            children.add(picker.dialog);
+            picker.dialog.setOnDismissListener(d->children.remove(picker.dialog));
+        }
+        /** One style tile: emoji + label, selected one outlined. */
+        private TextView pickerCell(SettingsUi.MenuPanel picker,AiWritingRules.Choice value,boolean chosen) {
+            TextView cell=label(picker,value.emoji()+" "+value.label(),12);
+            cell.setGravity(Gravity.CENTER);cell.setMaxLines(2);cell.setMinHeight(dp(activity,48));
+            picker.appearance.apply(cell,chosen?UiAppearance.Role.ACTION:UiAppearance.Role.CONTENT,10);
+            cell.setSelected(chosen);
+            cell.setContentDescription(value.label()+(chosen?"，已选中":""));
+            return cell;
         }
         void updateDraftActions() {
             if(board==null)return;EditText input=composer(activity);String value=input==null?"":input.getText().toString();
@@ -791,7 +836,7 @@ final class AiReplyUi {
             closeChildren();
             int token=++revision;snapshot=null;selected.clear();lastResult=null;imageDelivery="";sendBlocked=false;undoDraft=null;appliedDraft=null;updateDraftActions();
             intentButton.setText(intent.length()==0?"补充想法":"已补充想法");
-            imageButton.setText("图片 · 0");generate.setEnabled(false);generate.setAlpha(.5f);generate.setText("");
+            imageButton.setText("图片 · 0");generate.setEnabled(false);generate.setAlpha(.5f);generate.setText("换一组");
             emptyState("正在读取聊天", "读取完成后可以生成回复，也可以先补充你的想法");
             status.setText("正在读取聊天…");
             collection=AiChatContext.collect(activity,new AiChatContext.Callback(){
@@ -918,7 +963,9 @@ final class AiReplyUi {
             busy=value;generate.setEnabled(!value&&snapshot!=null);intent.setEnabled(!value);
             for(View view:controls)view.setEnabled(!value);
             generate.setAlpha(value?.5f:1f);
-            generate.setText("");generate.setContentDescription(value?"生成中":"换一组");
+            generate.setText(value?"生成中":"换一组");
+            if(board!=null)board.spinning(value);
+            generate.setContentDescription(value?"生成中":"换一组");
             updateDraftActions();
         }
         void generate() {
@@ -970,7 +1017,7 @@ final class AiReplyUi {
                         setBusy(false);
                         if(!fresh||!sameVisible(captured)){
                             status.setText("生成期间聊天有新变化");
-                            emptyState("先更新资料，再接着聊", "刚才的结果已过期，请在设置中点击“更新资料”");return;
+                            emptyState("先更新资料，再接着聊", "刚才的结果已过期，点下方“更新资料”重试");return;
                         }
                         imageDelivery=output.delivery;lastProvidedContext=output.context;lastProvidedProfile=profile;lastProvidedMaterials=materialSnapshot;
                         if(requestMode==AiWritingRules.Mode.REWRITE) {
@@ -996,10 +1043,10 @@ final class AiReplyUi {
             });
         }
         void renderResult(AiReplyRules.Result result,AiChatContext.Snapshot captured) {
-            lastResult=result;generate.setText("");board.result(result);resultBody.removeAllViews();
+            lastResult=result;board.result(result);resultBody.removeAllViews();
             if(!result.questions.isEmpty()) {
                 emptyState("需要补充的信息",String.join("\n\n",result.questions));
-                status.setText("需要补充信息，请在设置中点“补充想法”");
+                status.setText("需要补充信息，点下方“补充想法”填写");
                 return;
             }
             for(AiReplyRules.Candidate candidate:result.candidates) {
@@ -1021,11 +1068,37 @@ final class AiReplyUi {
         void sendReply(String reply,AiChatContext.Snapshot captured,boolean fromComposer) {
             sendReply(reply,captured,fromComposer,true);
         }
+        /**
+         * First send in this install asks for one confirmation: a candidate tile is one tap from
+         * an irreversible message to a real person. Once acknowledged the shortcut stays silent.
+         */
+        private boolean confirmSend(String reply, Runnable proceed) {
+            android.content.SharedPreferences prefs=PluginPreferences.get(activity);
+            if(prefs.getBoolean(AiReplyConfig.SEND_CONFIRMED,false)){proceed.run();return true;}
+            SettingsUi.MenuPanel confirm=new SettingsUi.MenuPanel(activity,panel.dark);
+            confirm.help="点一下候选就直接发给对方，发出后不能撤回；长按候选可以编辑或改成多条";
+            infoCard(confirm,"确认发送",reply);
+            SettingsUi.addInfoActionPair(confirm,confirm.body,
+                    chip(confirm,"取消",()->confirm.dialog.dismiss()),
+                    chip(confirm,"知道了，发送",()->{
+                        confirm.dialog.dismiss();
+                        prefs.edit().putBoolean(AiReplyConfig.SEND_CONFIRMED,true).commit();
+                        proceed.run();
+                    }));
+            confirm.show("发送前确认","取消");
+            children.add(confirm.dialog);
+            confirm.dialog.setOnDismissListener(d->children.remove(confirm.dialog));
+            return false;
+        }
         void sendReply(String reply,AiChatContext.Snapshot captured,boolean fromComposer,boolean inferBoundaries) {
             if(closed||busy||sendBlocked)return;
             if(AUTOMATIC_SENDS.containsKey(activity)){
                 status.setText("上一组回复仍在发送，请稍候");return;
             }
+            // One-tap candidate sends ask once; the editor and the explicit 发送 button do not,
+            // because those already required the user to confirm the exact text.
+            if(!fromComposer&&inferBoundaries
+                    &&!confirmSend(reply,()->sendReply(reply,captured,fromComposer,inferBoundaries)))return;
             final List<String> parts;
             final AiReplySender sender;
             try {
@@ -1059,6 +1132,9 @@ final class AiReplyUi {
             sending=false;sendBlocked=true;setBusy(false);generate.setEnabled(false);generate.setAlpha(.5f);
             status.setText("发送已停止 · 已确认 "+confirmed+" / "+total+" 条");
             emptyState("请先核对聊天记录","当前一条可能已提交，其余未继续发送\n请用 Soul 原消息重试；更新资料后再生成，避免重复发送");
+            // The panel used to stay locked until it was closed and reopened. Offer the one
+            // recovery that is safe: re-read the chat, then generate again.
+            resultBody.addView(button(panel,"更新资料，重新生成",()->{if(!busy)load();}));
         }
         boolean sameVisible(AiChatContext.Snapshot captured) {
             try {return AiChatContext.sameVisibleConversation(activity,captured);}catch(Exception ignored){return false;}
@@ -1145,6 +1221,7 @@ final class AiReplyUi {
                 holder[0].mode(value,AiWritingRules.Choice.preset(preset),AiWritingRules.choices(value,AiStyleRules.empty()));
             }
             public void style(AiWritingRules.Choice value){holder[0].selected(value);}
+            public void pickStyle(){example.run();}
             public void settings(){example.run();}
             public void details(){thoughts.run();}
             public void restore(){example.run();}
@@ -1221,6 +1298,12 @@ final class AiReplyUi {
         lp.rightMargin=dp(panel.context,6);button.setLayoutParams(lp);button.setMinWidth(dp(panel.context,54));
         panel.appearance.apply(button,UiAppearance.Role.ACTION,20);
         button.setFocusable(true);button.setOnClickListener(v->action.run());return button;
+    }
+    /** Equal-width footer cells so the three chips line up edge to edge. */
+    private static LinearLayout.LayoutParams footerCell(Context context) {
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(context,48),1f);
+        lp.rightMargin=dp(context,6);
+        return lp;
     }
     private static TextView primary(SettingsUi.MenuPanel panel,String text,Runnable action) {
         TextView button=label(panel,text,14);button.setPadding(0,0,0,0);button.setGravity(Gravity.CENTER);
