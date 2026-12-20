@@ -37,6 +37,22 @@ final class AiStreamPreview {
         return out;
     }
 
+    /**
+     * The check.summary text seen so far, or null when absent. summary is emitted before the
+     * candidates, so this gives the user something to read during the first part of the wait.
+     */
+    static String summary(String partial) {
+        if (partial == null) return null;
+        int key = partial.indexOf("\"summary\"");
+        if (key < 0) return null;
+        int colon = partial.indexOf(':', key + 9);
+        if (colon < 0) return null;
+        int value = skipSpace(partial, colon + 1);
+        if (value >= partial.length() || partial.charAt(value) != '"') return null;
+        int end = quoteEnd(partial, value + 1);
+        return unescape(partial, value + 1, end < 0 ? partial.length() : end);
+    }
+
     /** Index of the closing quote starting the string at {@code from}, or -1 if truncated. */
     private static int quoteEnd(String text, int from) {
         int i = from;

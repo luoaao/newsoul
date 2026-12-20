@@ -85,7 +85,8 @@ final class AiReplyRequest {
         AiReplyClient.ParsedResponse response=progress == null
                 ? AiReplyClient.executeDetailed(model,apiKey,payload,cancel)
                 : AiReplyClient.executeDetailed(model,apiKey,payload,cancel,progress);
-        android.util.Log.i("SoulHook102","AI request metrics: "+response.diagnostics());
+        android.util.Log.i("SoulHook102","AI request metrics: "+response.diagnostics()
+                +" stream="+AiReplyClient.lastStreamMode);
         if(response.recoveredParameterSuffix)
             android.util.Log.i("SoulHook102","AI format recovery: mimo_parameter_suffix");
         AiReplyRules.Result result=AiReplyRules.validateForContext(response.value,snapshot.snapshotId,data);

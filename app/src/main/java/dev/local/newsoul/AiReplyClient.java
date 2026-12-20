@@ -114,6 +114,9 @@ final class AiReplyClient {
     /** Progress sink for a streaming request: partial JSON so far, and how many chars arrived. */
     interface Progress { void onPartial(String partialJson, int charCount); }
 
+    /** Transport shape observed by the last streaming read, for diagnostics only. */
+    static volatile String lastStreamMode = "none";
+
     static ParsedResponse executeDetailed(AiModelConfig model,String apiKey, JSONObject request,
                                           Cancellation cancellation) throws Exception {
         return executeDetailed(model, apiKey, request, cancellation, null);
@@ -440,6 +443,9 @@ final class AiReplyClient {
             }
         }
         cancellation.check();
+        lastStreamMode = plain
+                ? "plain_json bytes=" + totalBytes
+                : "sse frames=" + sawFrame + " bytes=" + totalBytes + " content_chars=" + content.length();
         if (plain) {
             String full = new String(raw.toByteArray(), StandardCharsets.UTF_8);
             if (progress != null) progress.onPartial(full, full.length());

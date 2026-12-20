@@ -197,6 +197,16 @@ public final class AiReplyClientTest {
         check(dev.local.newsoul.AiStreamPreview.candidates(
                 "{\"candidates\":[{\"text\":\"a\\nb\\u4f60\\\"c\"}]}").get(0).equals("a\nb你\"c"),
                 "escapes decode in the preview");
+
+        // check.summary streams before candidates; it must be readable while still truncated.
+        check("对方愿意分享".equals(dev.local.newsoul.AiStreamPreview.summary(
+                "{\"check\":{\"summary\":\"对方愿意分享\"")), "summary readable while truncated");
+        check("对方愿意分享日常".equals(dev.local.newsoul.AiStreamPreview.summary(
+                "{\"check\":{\"summary\":\"对方愿意分享日常\",\"stage\":\"unknown\"}")),
+                "summary readable once closed");
+        check(dev.local.newsoul.AiStreamPreview.summary("{\"check\":{}}") == null,
+                "missing summary is null");
+        check(dev.local.newsoul.AiStreamPreview.summary(null) == null, "null summary safe");
     }
 
     private static String envelope(String content, String finish) throws Exception {

@@ -1072,27 +1072,35 @@ final class AiReplyUi {
             resultBody.addView(streaming,new LinearLayout.LayoutParams(-1,-2));
         }
         /**
-         * Runs on the network thread: hop to the main thread and paint the newest text. While
-         * the model is still in check/action nothing matches a candidate yet, so the first chunk
-         * only reveals a "分析对话" line — better than a frozen spinner for a 20s wait.
+         * Runs on the network thread: hop to the main thread and paint the newest text.
+         * check.summary comes before the candidates in the model's JSON, so surface it as soon
+         * as it appears — that is what the user sees during the first seconds of the wait.
          */
         private void showStreamPreview(int token,String partial,int chars) {
             if (closed || token != streamToken) return;
             MAIN.post(() -> {
                 if (closed || token != streamToken || streaming == null) return;
                 java.util.List<String> texts = AiStreamPreview.candidates(partial);
-                if (texts.isEmpty()) {
-                    if (!streamSeen && chars > 0) {
-                        streamSeen = true;
-                        streaming.setVisibility(View.VISIBLE);
-                        streaming.setTextColor(panel.secondary);
-                        streaming.setText("正在分析对话…");
-                    }
-                    return;
+                String analysis = AiStreamPreview.summary(partial);
+                StringBuilder shown = new StringBuilder();
+                if (analysis != null && !analysis.trim().isEmpty()) {
+                    streaming.setVisibility(View.VISIBLE);
+                    streaming.setTextColor(panel.secondary);
+                    shown.append("分析：").append(analysis.trim());
                 }
-                streaming.setVisibility(View.VISIBLE);
-                streaming.setTextColor(panel.foreground);
-                streaming.setText(String.join("\n\n", texts));
+                if (!texts.isEmpty()) {
+                    streaming.setVisibility(View.VISIBLE);
+                    streaming.setTextColor(panel.foreground);
+                    if (shown.length() > 0) shown.append("\n\n");
+                    shown.append(String.join("\n\n", texts));
+                }
+                if (shown.length() > 0) { streaming.setText(shown.toString()); return; }
+                if (!streamSeen && chars > 0) {
+                    streamSeen = true;
+                    streaming.setVisibility(View.VISIBLE);
+                    streaming.setTextColor(panel.secondary);
+                    streaming.setText("正在分析对话…");
+                }
             });
         }
         private void stopStreamPreview() {
